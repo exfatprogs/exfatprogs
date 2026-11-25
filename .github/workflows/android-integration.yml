@@ -1,0 +1,80 @@
+name: Android integration
+
+# A full AOSP checkout does not fit reliably in a standard GitHub-hosted
+# runner. This workflow parses the Android.bp subset used by exfatprogs,
+# generates Ninja rules, and builds Android binaries with the NDK toolchain.
+# It is not a substitute for an occasional full Soong build in AOSP.
+
+on:
+  push:
+    branches:
+      - master
+      - exfat-next
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    # Manual runs are limited to exfat-next.
+    if: >-
+      github.event_name == 'push' ||
+      github.ref == 'refs/heads/exfat-next'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out exfatprogs
+        uses: actions/checkout@v4
+
+      - name: Test the Blueprint parser and Ninja rules
+        run: python3 -B scripts/test_android_bp_to_ninja.py
+
+      - name: Generate Ninja rules and build Android binaries
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
+          if [[ -z "$ndk" ]]; then
+            echo "The GitHub runner did not provide an Android NDK" >&2
+            exit 1
+          fi
+
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          cc="$toolchain/bin/clang"
+          ar="$toolchain/bin/llvm-ar"
+          readelf="$toolchain/bin/llvm-readelf"
+          target=aarch64-linux-android24
+          out="$GITHUB_WORKSPACE/android_out"
+          deps="$out/e2fsprogs"
+          bash scripts/build_android_blkid.sh "$cc" "$target" "$deps"
+          "$readelf" -d "$deps/libext2_blkid.so" | grep -F '[libext2_uuid.so]'
+          # defrag still uses an outdated exfat_write_checksum_sector signature.
+          modules=(mkfs.exfat fsck.exfat dump.exfat tune.exfat exfatlabel exfat2img)
+          args=()
+          for module in "${modules[@]}"; do
+            args+=(--module "$module")
+          done
+
+          python3 scripts/android_bp_to_ninja.py \
+            --root . \
+            --out "$out" \
+            --cc "$cc" \
+            --shared-include "libext2_blkid=$deps/lib" \
+            --shared-include "libext2_blkid=$deps/lib/blkid" \
+            --shared-lib "libext2_blkid=$deps/libext2_blkid.so" \
+            --ar "$ar" \
+            --target "$target" \
+            "${args[@]}"
+          ninja -f "$out/build.ninja" -v
+
+          "$readelf" -d "$out/bin/mkfs.exfat" | grep -F '[libext2_blkid.so]'
+          for module in "${modules[@]}"; do
+            "$readelf" --file-header "$out/bin/$module" | grep -E 'Machine: +AArch64'
+          done
