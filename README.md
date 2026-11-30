@@ -15,6 +15,9 @@ For Debian, Ubuntu:
 
 For Fedora, RHEL:
     sudo dnf install autoconf automake bison libtool make pkgconf libblkid-devel
+
+For SLES and openSUSE:
+    sudo zypper install autoconf automake bison libtool make pkgconf libblkid-devel
 ```
 
 Build steps:
