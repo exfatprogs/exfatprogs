@@ -82,8 +82,8 @@ jobs:
       run: |
         pushd tests
         sudo \
-          FSCK1="valgrind --error-exitcode=1 ../fsck/fsck.exfat" \
-          FSCK2="valgrind --error-exitcode=1 ../fsck/fsck.exfat" \
+          FSCK1="valgrind --error-exitcode=99 ../fsck/fsck.exfat" \
+          FSCK2="valgrind --error-exitcode=99 ../fsck/fsck.exfat" \
             ./test_fsck.sh
         popd
     - name: Run the rest with Valgrind
