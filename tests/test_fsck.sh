@@ -70,7 +70,8 @@ for TESTCASE in ${TESTCASE_LIST[*]}; do
 
 	# Run fsck for repair
 	$FSCK_PROG $FSCK_OPTS "$DEV_FILE"
-	if [ $? -ne 1 ] && [ $? -ne 0 ]; then
+	status=$?
+	if [ "$status" -ne 1 ] && [ "$status" -ne 0 ]; then
 		echo ""
 		echo "Failed to repair ${TESTCASE}"
 		if [ $NEED_LOOPDEV ]; then
