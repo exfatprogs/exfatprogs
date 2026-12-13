@@ -58,8 +58,10 @@ for TESTCASE in ${TESTCASE_LIST[*]}; do
 	fi
 
 	# Run fsck to detect corruptions
-	$FSCK_PROG "$DEV_FILE" | grep -q "ERROR:\|corrupted"
-	if [ $? -ne 0 ]; then
+	# Avoid grep -q to prevent SIGPIPE.
+	$FSCK_PROG "$DEV_FILE" | grep "ERROR:\|corrupted" >/dev/null
+	# Expect FSCK_EXIT_ERRORS_LEFT.
+	if [[ ${PIPESTATUS[0]} -ne 4 || ${PIPESTATUS[1]} -ne 0 ]]; then
 		echo ""
 		echo "Failed to detect corruption for ${TESTCASE}"
 		if [ $NEED_LOOPDEV ]; then
