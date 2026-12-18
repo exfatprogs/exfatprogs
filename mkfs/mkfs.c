@@ -33,6 +33,8 @@
 struct exfat_mkfs_info finfo;
 static int fd_rnddev = -1;
 
+#define EXFAT_FAT_WRITE_BATCH_ENTRIES	(16 * 1024)
+
 /* random serial generator based on current time */
 static unsigned int get_new_serial(void)
 {
@@ -609,22 +611,54 @@ static int write_fat_entry(struct exfat_user_input *ui, int fd,
 static int write_fat_entries(struct exfat_user_input *ui, int fd,
 		unsigned int clu, unsigned int length)
 {
-	int ret;
+	__le32 *fat_entries;
+	unsigned long long fat_entry_offset;
+	size_t write_size;
+	unsigned int end_clu, max_write_count, write_count, i;
 	unsigned int count;
 
 	count = clu + round_up(length, ui->cluster_size) / ui->cluster_size;
+	if (count == clu)
+		return clu - 1;
 
-	for (; clu < count - 1; clu++) {
-		ret = write_fat_entry(ui, fd, cpu_to_le32(clu + 1), clu);
-		if (ret)
-			return ret;
+	max_write_count = MIN(count - clu, EXFAT_FAT_WRITE_BATCH_ENTRIES);
+	fat_entries = malloc((size_t)max_write_count * sizeof(*fat_entries));
+	if (!fat_entries) {
+		exfat_err("Cannot allocate FAT write buffer: out of memory\n");
+		return -ENOMEM;
 	}
 
-	ret = write_fat_entry(ui, fd, cpu_to_le32(EXFAT_EOF_CLUSTER), clu);
-	if (ret)
-		return ret;
+	end_clu = count - 1;
+	while (clu <= end_clu) {
+		write_count = MIN(count - clu, max_write_count);
+		for (i = 0; i < write_count; i++) {
+			unsigned int entry_clu = clu + i;
 
-	return clu;
+			if (entry_clu == end_clu)
+				fat_entries[i] = cpu_to_le32(EXFAT_EOF_CLUSTER);
+			else
+				fat_entries[i] = cpu_to_le32(entry_clu + 1);
+		}
+
+		write_size = write_count * sizeof(*fat_entries);
+		fat_entry_offset = finfo.target.byte.ofs + finfo.fat_byte_off +
+				(unsigned long long)clu * sizeof(*fat_entries);
+		if (!exfat_write_full(fd, fat_entries, write_size, fat_entry_offset)) {
+			exfat_err("write failed, FAT entry offset : %u, count : %u\n",
+				  clu, write_count);
+			free(fat_entries);
+			return -1;
+		}
+
+		if (ui->verify)
+			memcpy(ui->fat_table_buff + clu * sizeof(*fat_entries),
+					fat_entries, write_size);
+
+		clu += write_count;
+	}
+
+	free(fat_entries);
+	return end_clu;
 }
 
 static int exfat_create_fat_table(struct exfat_blk_dev *bd,
