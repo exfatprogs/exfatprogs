@@ -907,7 +907,8 @@ static int exfat_pack_bitmap(const struct exfat_user_input *ui)
 
 	for (;;) {
 		bitmap_clu_cnt = bitmap_clu_len / ui->cluster_size;
-		if (finfo.clu_byte_off - bitmap_clu_len < fat_byte_end ||
+		if (finfo.clu_byte_off < bitmap_clu_len ||
+				finfo.clu_byte_off - bitmap_clu_len < fat_byte_end ||
 				finfo.total_clu_cnt > EXFAT_MAX_NUM_CLUSTER -
 					bitmap_clu_cnt)
 			return -1;
@@ -1080,6 +1081,11 @@ static int exfat_build_mkfs_info(struct exfat_blk_dev *bd, struct exfat_user_inp
 
 	finfo.fat_byte_off = round_up(start_ofs + 24 * bd->sector_size,
 			ui->boundary_align) - start_ofs;
+	if (finfo.fat_byte_off >= finfo.target.byte.len ||
+			finfo.target.byte.len - finfo.fat_byte_off <= 8 * num_fats) {
+		exfat_err("target too small to hold exFAT metadata\n");
+		return -ENOSPC;
+	}
 	max_clusters = (finfo.target.byte.len - finfo.fat_byte_off - 8 * num_fats - 1) /
 		(ui->cluster_size + 4 * num_fats) + 1;
 	finfo.fat_byte_len = round_up((max_clusters + 2) * 4,
@@ -1123,6 +1129,12 @@ static int exfat_build_mkfs_info(struct exfat_blk_dev *bd, struct exfat_user_inp
 	finfo.root_start_clu = finfo.ut_start_clu + clu_len / ui->cluster_size;
 	finfo.root_byte_off = finfo.ut_byte_off + clu_len;
 	finfo.root_byte_len = sizeof(struct exfat_dentry) * 3;
+
+	if (finfo.root_byte_off > finfo.target.byte.len ||
+			ui->cluster_size > finfo.target.byte.len - finfo.root_byte_off) {
+		exfat_err("target too small to hold exFAT metadata\n");
+		return -ENOSPC;
+	}
 
 	return 0;
 }
