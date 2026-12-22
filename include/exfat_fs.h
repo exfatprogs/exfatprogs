@@ -47,6 +47,11 @@ struct exfat {
 	clus_t			start_clu;
 	unsigned int		buffer_count;
 	struct buffer_desc	*lookup_buffer; /* for dentry set lookup */
+	off_t			fat_start;
+	off_t			fat_length;
+	unsigned char		*fat_cache;	/* 4KB-block FAT cache */
+	uint32_t		*fat_cache_tag;	/* block index per cache slot */
+	uint32_t		fat_cache_mask;	/* ~0 if FAT fits, else slot mask */
 };
 
 struct exfat_dentry_loc {

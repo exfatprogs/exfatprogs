@@ -1860,23 +1860,138 @@ unsigned int exfat_clus_to_blk_dev_off(struct exfat_blk_dev *bd,
 		(clu - EXFAT_RESERVED_CLUSTERS) * bd->cluster_size;
 }
 
+/*
+ * FAT entries are cached in 4KB blocks.  If the FAT fits in the configured
+ * budget (default 1024 slots, 4MB), one slot is allocated per FAT block.
+ * Otherwise the cache uses EXFAT_FAT_CACHE_MAX_SLOTS direct-mapped slots.
+ */
+#ifndef EXFAT_FAT_CACHE_BLOCK_SHIFT
+#define EXFAT_FAT_CACHE_BLOCK_SHIFT	12
+#endif
+#if EXFAT_FAT_CACHE_BLOCK_SHIFT < 2 || EXFAT_FAT_CACHE_BLOCK_SHIFT > 20
+#error "EXFAT_FAT_CACHE_BLOCK_SHIFT must be between 2 and 20"
+#endif
+#define EXFAT_FAT_CACHE_BLOCK_SIZE	(1U << EXFAT_FAT_CACHE_BLOCK_SHIFT)
+#ifndef EXFAT_FAT_CACHE_MAX_SLOTS
+#define EXFAT_FAT_CACHE_MAX_SLOTS	1024U
+#endif
+#if (EXFAT_FAT_CACHE_MAX_SLOTS & (EXFAT_FAT_CACHE_MAX_SLOTS - 1)) != 0
+#error "EXFAT_FAT_CACHE_MAX_SLOTS must be a power of two"
+#endif
+#define EXFAT_FAT_CACHE_MASK		(EXFAT_FAT_CACHE_MAX_SLOTS - 1)
+#define EXFAT_FAT_CACHE_INVALID		0xFFFFFFFFU
+
+static int exfat_fat_cache_alloc(struct exfat *exfat)
+{
+	unsigned char *cache;
+	uint32_t *tags;
+	uint64_t fat_blocks;
+	unsigned int slots, i;
+	uint32_t mask;
+
+	if (exfat->fat_cache)
+		return 0;
+
+	fat_blocks = ((uint64_t)exfat->fat_length +
+		      EXFAT_FAT_CACHE_BLOCK_SIZE - 1) >>
+		     EXFAT_FAT_CACHE_BLOCK_SHIFT;
+	if (fat_blocks <= EXFAT_FAT_CACHE_MAX_SLOTS) {
+		slots = (unsigned int)fat_blocks;
+		mask = ~0U;
+	} else {
+		slots = EXFAT_FAT_CACHE_MAX_SLOTS;
+		mask = EXFAT_FAT_CACHE_MASK;
+	}
+	if (!slots)
+		return -EINVAL;
+
+	cache = malloc((size_t)slots * EXFAT_FAT_CACHE_BLOCK_SIZE);
+	tags = malloc((size_t)slots * sizeof(*tags));
+	if (!cache || !tags) {
+		free(cache);
+		free(tags);
+		return -ENOMEM;
+	}
+	for (i = 0; i < slots; i++)
+		tags[i] = EXFAT_FAT_CACHE_INVALID;
+
+	exfat->fat_cache = cache;
+	exfat->fat_cache_tag = tags;
+	exfat->fat_cache_mask = mask;
+	return 0;
+}
+
+static int exfat_get_next_clus_slow(struct exfat *exfat, uint64_t byte_offset,
+				    clus_t *next)
+{
+	uint32_t block;
+	unsigned int slot, block_off, read_len;
+	off_t block_start;
+
+	if (exfat_fat_cache_alloc(exfat))
+		goto direct_read;
+
+	block = (uint32_t)(byte_offset >> EXFAT_FAT_CACHE_BLOCK_SHIFT);
+	slot = block & exfat->fat_cache_mask;
+	block_off = (unsigned int)(byte_offset &
+				   (EXFAT_FAT_CACHE_BLOCK_SIZE - 1));
+	block_start = (off_t)block << EXFAT_FAT_CACHE_BLOCK_SHIFT;
+	read_len = EXFAT_FAT_CACHE_BLOCK_SIZE;
+	if ((uint64_t)block_start + read_len > (uint64_t)exfat->fat_length)
+		read_len = (unsigned int)(exfat->fat_length - block_start);
+
+	exfat->fat_cache_tag[slot] = EXFAT_FAT_CACHE_INVALID;
+	if (!exfat_read_full(exfat->blk_dev->dev_fd,
+			     exfat->fat_cache +
+			     (size_t)slot * EXFAT_FAT_CACHE_BLOCK_SIZE,
+			     read_len, exfat->fat_start + block_start))
+		goto direct_read;
+	exfat->fat_cache_tag[slot] = block;
+
+	memcpy(next, exfat->fat_cache +
+	       (size_t)slot * EXFAT_FAT_CACHE_BLOCK_SIZE + block_off,
+	       sizeof(*next));
+	*next = le32_to_cpu(*next);
+	return 0;
+
+direct_read:
+	if (!exfat_read_full(exfat->blk_dev->dev_fd, next, sizeof(*next),
+			     exfat->fat_start + (off_t)byte_offset))
+		return -EIO;
+	*next = le32_to_cpu(*next);
+	return 0;
+}
+
 int exfat_get_next_clus(struct exfat *exfat, clus_t clus, clus_t *next)
 {
-	off_t offset;
+	uint64_t byte_offset;
+	uint32_t block;
+	unsigned int slot, block_off;
 
 	*next = EXFAT_EOF_CLUSTER;
 
 	if (!exfat_heap_clus(exfat, clus))
 		return -EINVAL;
 
-	offset = (off_t)le32_to_cpu(exfat->bs->bsx.fat_offset) <<
-				exfat->bs->bsx.sect_size_bits;
-	offset += sizeof(clus_t) * clus;
-
-	if (!exfat_read_full(exfat->blk_dev->dev_fd, next, sizeof(*next), offset))
+	byte_offset = (uint64_t)clus * sizeof(clus_t);
+	if (byte_offset + sizeof(clus_t) > (uint64_t)exfat->fat_length)
 		return -EIO;
-	*next = le32_to_cpu(*next);
-	return 0;
+
+	if (exfat->fat_cache) {
+		block = (uint32_t)(byte_offset >> EXFAT_FAT_CACHE_BLOCK_SHIFT);
+		slot = block & exfat->fat_cache_mask;
+		if (exfat->fat_cache_tag[slot] == block) {
+			block_off = (unsigned int)(byte_offset &
+					(EXFAT_FAT_CACHE_BLOCK_SIZE - 1));
+			memcpy(next, exfat->fat_cache +
+			       (size_t)slot * EXFAT_FAT_CACHE_BLOCK_SIZE +
+			       block_off, sizeof(*next));
+			*next = le32_to_cpu(*next);
+			return 0;
+		}
+	}
+
+	return exfat_get_next_clus_slow(exfat, byte_offset, next);
 }
 
 int exfat_get_clus(struct exfat *exfat, struct exfat_inode *node,
@@ -1921,15 +2036,34 @@ int exfat_get_inode_next_clus(struct exfat *exfat, struct exfat_inode *node,
 int exfat_set_fat(struct exfat *exfat, clus_t clus, clus_t next_clus)
 {
 	off_t offset;
+	uint64_t byte_offset;
+	__le32 next_le;
+	uint32_t block;
+	unsigned int slot, block_off;
 
-	offset = le32_to_cpu(exfat->bs->bsx.fat_offset) <<
-		exfat->bs->bsx.sect_size_bits;
-	offset += sizeof(clus_t) * clus;
-
-	next_clus = cpu_to_le32(next_clus);
-
-	if (!exfat_write_full(exfat->blk_dev->dev_fd, &next_clus, sizeof(next_clus), offset))
+	byte_offset = (uint64_t)clus * sizeof(clus_t);
+	if (byte_offset + sizeof(clus_t) > (uint64_t)exfat->fat_length)
 		return -EIO;
+	offset = exfat->fat_start + (off_t)byte_offset;
+
+	next_le = cpu_to_le32(next_clus);
+
+	if (!exfat_write_full(exfat->blk_dev->dev_fd, &next_le,
+			      sizeof(next_le), offset))
+		return -EIO;
+
+	if (exfat->fat_cache) {
+		block = (uint32_t)(byte_offset >>
+				   EXFAT_FAT_CACHE_BLOCK_SHIFT);
+		slot = block & exfat->fat_cache_mask;
+		if (exfat->fat_cache_tag[slot] == block) {
+			block_off = (unsigned int)(byte_offset &
+					(EXFAT_FAT_CACHE_BLOCK_SIZE - 1));
+			memcpy(exfat->fat_cache +
+			       (size_t)slot * EXFAT_FAT_CACHE_BLOCK_SIZE +
+			       block_off, &next_le, sizeof(next_le));
+		}
+	}
 	return 0;
 }
 
