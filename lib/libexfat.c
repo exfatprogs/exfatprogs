@@ -1326,12 +1326,23 @@ int exfat_parse_guid(__u8 *guid, const char *input, const char *type)
 		type = "GUID";
 
 	if (len != EXFAT_GUID_LEN * 2 && len != EXFAT_GUID_LEN * 2 + 4) {
-		exfat_err("invalid format for %s\n", type);
+		exfat_err("invalid length for %s (expected 32 or 36, got %d)\n",
+			  type, len);
 		return -EINVAL;
 	}
 
 	for (i = 0, j = 0; i < len; i++) {
 		unsigned char ch = input[i];
+
+		if (len == EXFAT_GUID_LEN * 2 + 4 &&
+			(i == 8 || i == 13 || i == 18 || i == 23)) {
+			if (ch != '-') {
+				exfat_err("expected '-' at position %d for %s\n",
+					  i + 1, type);
+				return -EINVAL;
+			}
+			continue;
+		}
 
 		if (ch >= '0' && ch <= '9')
 			ch -= '0';
@@ -1339,11 +1350,9 @@ int exfat_parse_guid(__u8 *guid, const char *input, const char *type)
 			ch -= 'a' - 0xA;
 		else if (ch >= 'A' && ch <= 'F')
 			ch -= 'A' - 0xA;
-		else if (ch == '-' && len == EXFAT_GUID_LEN * 2 + 4 &&
-			 (i == 8 || i == 13 || i == 18 || i == 23))
-			continue;
 		else {
-			exfat_err("invalid character '%c' for %s\n", ch, type);
+			exfat_err("invalid character '%c' at position %d for %s\n",
+				  ch, i + 1, type);
 			return -EINVAL;
 		}
 
