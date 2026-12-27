@@ -332,7 +332,7 @@ out_trunc:
 		exfat_err("ERROR: the start cluster of root is wrong\n");
 		return -EINVAL;
 	}
-	node->size = *clus_count * exfat->clus_size;
+	node->size = (uint64_t)*clus_count * exfat->clus_size;
 	return exfat_set_fat(exfat, prev, EXFAT_EOF_CLUSTER);
 }
 
@@ -1409,7 +1409,7 @@ static int scan_unused_dentry(struct exfat_fsck *fsck,
 
 	while ((uint64_t)file_offset < dir->size) {
 		size = MIN(fsck->scan_size, exfat->clus_size - clus_offset);
-		size = MIN(size, (unsigned int)(dir->size - file_offset));
+		size = MIN(size, dir->size - file_offset);
 		if (!exfat_read_full(exfat->blk_dev->dev_fd, fsck->scan_buffer, size,
 				exfat_c2o(exfat, clus) + clus_offset))
 			return -EIO;
@@ -1706,7 +1706,7 @@ static int exfat_root_dir_check(struct exfat_fsck *fsck)
 		exfat_err("failed to follow the cluster chain of root\n");
 		return -EINVAL;
 	}
-	root->size = clus_count * exfat->clus_size;
+	root->size = (uint64_t)clus_count * exfat->clus_size;
 
 	exfat_stat.dir_count++;
 	exfat_debug("root directory: start cluster[0x%x] size[0x%" PRIx64 "]\n",
