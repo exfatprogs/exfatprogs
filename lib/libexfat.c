@@ -1955,7 +1955,7 @@ int exfat_set_fat(struct exfat *exfat, clus_t clus, clus_t next_clus)
 {
 	off_t offset;
 
-	offset = le32_to_cpu(exfat->bs->bsx.fat_offset) <<
+	offset = (off_t)le32_to_cpu(exfat->bs->bsx.fat_offset) <<
 		exfat->bs->bsx.sect_size_bits;
 	offset += sizeof(clus_t) * clus;
 
