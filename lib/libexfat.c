@@ -1913,7 +1913,7 @@ int exfat_get_next_clus(struct exfat *exfat, clus_t clus, clus_t *next)
 
 	offset = (off_t)le32_to_cpu(exfat->bs->bsx.fat_offset) <<
 				exfat->bs->bsx.sect_size_bits;
-	offset += sizeof(clus_t) * clus;
+	offset += (off_t)clus * sizeof(clus_t);
 
 	if (!exfat_read_full(exfat->blk_dev->dev_fd, next, sizeof(*next), offset))
 		return -EIO;
@@ -1966,7 +1966,7 @@ int exfat_set_fat(struct exfat *exfat, clus_t clus, clus_t next_clus)
 
 	offset = (off_t)le32_to_cpu(exfat->bs->bsx.fat_offset) <<
 		exfat->bs->bsx.sect_size_bits;
-	offset += sizeof(clus_t) * clus;
+	offset += (off_t)clus * sizeof(clus_t);
 
 	next_clus = cpu_to_le32(next_clus);
 
