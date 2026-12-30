@@ -112,6 +112,8 @@ void exfat_free_exfat(struct exfat *exfat)
 	free(exfat->disk_bitmap);
 	free(exfat->ohead_bitmap);
 	free(exfat->upcase_table);
+	free(exfat->fat_cache);
+	free(exfat->fat_cache_tag);
 	exfat_free_inode(exfat->root);
 	if (exfat->lookup_buffer)
 		exfat_free_buffer(exfat, exfat->lookup_buffer);
@@ -144,6 +146,10 @@ struct exfat *exfat_alloc_exfat(struct exfat_blk_dev *blk_dev, struct pbr *bs,
 	exfat->clus_count = le32_to_cpu(bs->bsx.clu_count);
 	exfat->clus_size = EXFAT_CLUSTER_SIZE(bs);
 	exfat->sect_size = EXFAT_SECTOR_SIZE(bs);
+	exfat->fat_start = (off_t)le32_to_cpu(bs->bsx.fat_offset) <<
+				bs->bsx.sect_size_bits;
+	exfat->fat_length = (off_t)le32_to_cpu(bs->bsx.fat_length) <<
+				bs->bsx.sect_size_bits;
 	exfat->root = root;
 
 	/* TODO: bitmap could be very large. */
