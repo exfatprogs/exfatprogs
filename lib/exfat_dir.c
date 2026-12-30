@@ -343,16 +343,17 @@ int exfat_de_iter_revert(struct exfat_de_iter *iter, int num)
 {
 	int ret;
 	off_t file_offset;
+	off_t rewind_size = (off_t)num * DENTRY_SIZE;
 	clus_t clu_idx, clu;
 	unsigned int dest_block, cur_block;
 	unsigned int offset;
 	struct buffer_desc *cur_bd, *dest_bd;
 	struct exfat *exfat = iter->exfat;
 
-	if (iter->de_file_offset < num * DENTRY_SIZE)
+	if (iter->de_file_offset < rewind_size)
 		return -EINVAL;
 
-	file_offset = iter->de_file_offset - num * DENTRY_SIZE;
+	file_offset = iter->de_file_offset - rewind_size;
 	dest_block = (unsigned int)(file_offset / iter->read_size);
 	cur_block = (unsigned int)(iter->de_file_offset / iter->read_size);
 
